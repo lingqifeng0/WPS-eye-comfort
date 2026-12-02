@@ -17,7 +17,7 @@ use std::time::UNIX_EPOCH;
 
 pub const DARK_SKIN_NAME: &str = "2018white_dark";
 pub const LIGHT_SKIN_FALLBACK: &str = "2018white";
-const BUILDER_VERSION: u32 = 5;
+const BUILDER_VERSION: u32 = 6;
 
 const SKIN_INI: &str = "[common]\r\nxmlFile=ongmani\r\nstyle=KWPSStyle_2018\r\nrccFile=prometheus_kso_res.rcc\r\nbaseSkin=2018white\r\n\r\n[wpsoffice]\r\nstyle=KPromeStyle\r\nrccFile=prometheus_wpsoffice_res.rcc\r\n";
 
@@ -416,7 +416,24 @@ impl KuipState {
                             self.seen_style_keys.push(name.clone());
                         }
                         if !val.is_empty() {
-                            if self.cur_style_cls == "KxWpsStyleGallery" && name == "item-background" {
+                            if self.cur_style_cls == "KDocument" && name == "Selection" {
+                                // Translucent royal blue: crisp sky-blue on white paper (#BAD3FC),
+                                // steel-blue on Mode 2 soft-dim (#8CA5CE), and deep blue on Mode 1 dark (#2D4A78).
+                                set_attr(&mut attrs, "value", "#3B82F659".to_string());
+                            } else if self.cur_style_cls == "KDocument" && name.starts_with("PageShadow") {
+                                // Keep dark page drop-shadows dark instead of inverting into a white halo.
+                                set_attr(&mut attrs, "value", val);
+                            } else if name == "SelectedBackgroud" {
+                                // WPS Spreadsheets cell-range selection fill (orig uses kd-color-state-pressed
+                                // which becomes translucent white in dark palette and invisible on white sheets!).
+                                set_attr(&mut attrs, "value", "#22A06B42".to_string());
+                            } else if name == "SelectedInvertBackgroud" {
+                                set_attr(&mut attrs, "value", "#3B82F63A".to_string());
+                            } else if name == "SelectedInvertBorder" {
+                                set_attr(&mut attrs, "value", "#6B768A88".to_string());
+                            } else if self.cur_style_cls == "common" && name == "text-highlight" {
+                                set_attr(&mut attrs, "value", "#3B82F655".to_string());
+                            } else if self.cur_style_cls == "KxWpsStyleGallery" && name == "item-background" {
                                 set_attr(&mut attrs, "value", "#B8C0CC".to_string());
                             } else if self.in_style_tp_widget {
                                 let mapped = match name.as_str() {
@@ -1082,4 +1099,39 @@ pub fn ensure_dark_skin(office6_dir: &Path, cache_root: &Path) -> Result<(String
     }
     fs::rename(&stage_dir, &dst_skin).map_err(|e| format!("提交皮肤目录失败: {e}"))?;
     Ok((DARK_SKIN_NAME.to_string(), cache_root.to_path_buf()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn document_and_spreadsheet_selection_colors_stay_visible_on_white_and_dark() {
+        let xml = r##"<?xml version="1.0" encoding="utf-8"?>
+<theme>
+  <style base="common" class="KDocument">
+    <color name="Selection" value="#00000038"/>
+    <color name="PageShadow1" value="#0000001A"/>
+  </style>
+  <style class="EtGrid">
+    <color name="SelectedBackgroud" value="CommonThemePalette::kd-color-state-pressed"/>
+    <color name="SelectedInvertBackgroud" value="#ffffff4c"/>
+    <color name="SelectedInvertBorder" value="#0000004c"/>
+  </style>
+</theme>"##;
+        let tmp = std::env::temp_dir().join("wps-eye-skin-sel-test");
+        let _ = fs::create_dir_all(&tmp);
+        let src = tmp.join("in.kuip");
+        let dst = tmp.join("out.kuip");
+        fs::write(&src, xml).unwrap();
+        transform_kuip(&src, &dst, KuipMode::Generic, false).unwrap();
+        let out = fs::read_to_string(&dst).unwrap();
+        let _ = fs::remove_dir_all(&tmp);
+
+        assert!(out.contains(r#"name="Selection" value="#) && out.contains("#3B82F659"));
+        assert!(!out.contains("#ffffff40"));
+        assert!(out.contains(r#"name="PageShadow1" value="#) && out.contains("#0000001A"));
+        assert!(out.contains(r#"name="SelectedBackgroud" value="#) && out.contains("#22A06B42"));
+        assert!(out.contains(r#"name="SelectedInvertBackgroud" value="#) && out.contains("#3B82F63A"));
+    }
 }
